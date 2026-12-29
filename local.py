@@ -1,4 +1,4 @@
-"""Local-only simulation. All state disappears on exit. Never requires gcloud."""
+"""Local-only simulation. All state disappears on exit. No external credentials required."""
 from collections import Counter
 from threading import RLock
 from copy import deepcopy

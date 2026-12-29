@@ -2,7 +2,7 @@
 {% block title %}Collection report{% endblock %}
 {% block main %}
 <div class="heading"><h1>Collection report</h1><button class="primary" id="sync">Publish pending labels</button></div>
-<p>Each distinct draft counts once. The normal schedule runs every eight hours. {% if local %}This preview uses local data.{% else %}The figures come from BigQuery.{% endif %}</p>
+<p>Each distinct draft counts once. The normal schedule runs every eight hours. {% if local %}This preview uses local data.{% else %}The report reads the latest DuckDB edition in Azure Blob Storage.{% endif %}</p>
 <p id="notice" class="message" role="status"></p>
 <section class="totals">
 {% for name,k in [('Labels','labels'),('Words','words'),('Sentences','sentences'),('Words per sentence','mean'),('Labels with a 20+ word sentence','lengthy')] %}

@@ -1,56 +1,50 @@
 variable "region" { type = string }
-variable "web" { type = string }
-variable "worker" { type = string }
-
-resource "google_firestore_database" "readings" {
-  name            = "(default)"
-  location_id     = var.region
-  type            = "FIRESTORE_NATIVE"
-  deletion_policy = "DELETE"
-}
-
-resource "google_bigquery_dataset" "gallery" {
-  dataset_id = "plinth"
-  location   = var.region
-}
-
-locals {
-  ranked = [
-    { name = "term", type = "STRING", mode = "NULLABLE" },
-    { name = "hits", type = "INTEGER", mode = "NULLABLE" }
-  ]
-  fields = {
-    digest       = "STRING", original_name = "STRING", received = "TIMESTAMP"
-    words        = "INTEGER", sentences = "INTEGER", mean_words = "FLOAT"
-    median_words = "FLOAT", sd = "FLOAT", peak = "INTEGER", run_id = "STRING"
+variable "group" { type = string }
+variable "suffix" { type = string }
+terraform {
+  required_providers {
+    azapi = { source = "Azure/azapi" }
   }
 }
-
-resource "google_bigquery_table" "labels" {
-  dataset_id          = google_bigquery_dataset.gallery.dataset_id
-  table_id            = "labels"
-  deletion_protection = false
-  clustering          = ["digest"]
-  schema = jsonencode(concat(
-    [for key, kind in local.fields : { name = key, type = kind, mode = "NULLABLE" }],
-    [for key in ["terms", "openings"] : {
-      name = key, type = "RECORD", mode = "REPEATED", fields = local.ranked
-    }]
-  ))
+resource "azurerm_storage_account" "store" {
+  name                            = "plinth${var.suffix}"
+  resource_group_name             = var.group
+  location                        = var.region
+  account_tier                    = "Standard"
+  account_replication_type        = "LRS"
+  min_tls_version                 = "TLS1_2"
+  https_traffic_only_enabled      = true
+  allow_nested_items_to_be_public = false
+  shared_access_key_enabled       = false
 }
-
-resource "google_bigquery_table" "editions" {
-  dataset_id          = google_bigquery_dataset.gallery.dataset_id
-  table_id            = "editions"
-  deletion_protection = false
-  schema = jsonencode([for key, kind in {
-    run_id = "STRING", published = "TIMESTAMP", cause = "STRING", added = "INTEGER"
-  } : { name = key, type = kind, mode = "NULLABLE" }])
+resource "azurerm_storage_container" "sealed" {
+  for_each              = toset(["deploymentpackage", "editions"])
+  name                  = each.value
+  storage_account_id    = azurerm_storage_account.store.id
+  container_access_type = "private"
 }
-
-resource "google_bigquery_dataset_iam_member" "access" {
-  for_each   = { web = "dataViewer", worker = "dataEditor" }
-  dataset_id = google_bigquery_dataset.gallery.dataset_id
-  role       = "roles/bigquery.${each.value}"
-  member     = "serviceAccount:${each.key == "web" ? var.web : var.worker}"
+resource "azapi_resource" "readings" {
+  type      = "Microsoft.Storage/storageAccounts/tableServices/tables@2023-05-01"
+  parent_id = "${azurerm_storage_account.store.id}/tableServices/default"
+  name      = "Readings"
+  body      = { properties = {} }
 }
+resource "azurerm_user_assigned_identity" "worker" {
+  name                = "reader-plinth-${var.suffix}"
+  resource_group_name = var.group
+  location            = var.region
+}
+resource "azurerm_role_assignment" "access" {
+  for_each = toset([
+    "Storage Blob Data Owner", "Storage Table Data Contributor",
+    "Storage Queue Data Contributor"
+  ])
+  scope                            = azurerm_storage_account.store.id
+  role_definition_name             = each.value
+  principal_id                     = azurerm_user_assigned_identity.worker.principal_id
+  principal_type                   = "ServicePrincipal"
+  skip_service_principal_aad_check = true
+}
+output "account" { value = azurerm_storage_account.store.name }
+output "client" { value = azurerm_user_assigned_identity.worker.client_id }
+output "identity" { value = azurerm_user_assigned_identity.worker.id }

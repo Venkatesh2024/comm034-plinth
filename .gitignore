@@ -13,3 +13,9 @@ artifacts/
 *.pem
 *.key
 credentials*.json
+
+.azure/
+.python_packages/
+local.settings.json
+*.duckdb*
+*.tfstate.*

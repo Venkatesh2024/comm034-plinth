@@ -1,26 +1,29 @@
 terraform {
+  backend "local" {}
   required_version = ">= 1.7.0"
   required_providers {
-    google = {
-      source  = "hashicorp/google"
-      version = "~> 7.0"
-    }
+    azurerm = { source = "hashicorp/azurerm", version = "~> 4.0" }
+    azapi   = { source = "Azure/azapi", version = "~> 2.4" }
   }
 }
-provider "google" {
-  project = var.project_id
-  region  = var.region
+
+provider "azurerm" {
+  features {}
+  resource_provider_registrations = "none"
+  storage_use_azuread             = true
 }
-variable "project_id" {
-  type = string
-  validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.project_id))
-    error_message = "Supply a dedicated Google Cloud project ID."
-  }
+
+provider "azapi" {
+  skip_provider_registration = true
 }
-variable "region" {
+
+variable "location" {
   type    = string
-  default = "europe-west2"
+  default = "uksouth"
+}
+variable "group_name" {
+  type    = string
+  default = "rg-plinth-study"
 }
 variable "test_clock" {
   type    = bool

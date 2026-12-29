@@ -1,50 +1,80 @@
-variable "region" { type = string }
-variable "project" { type = string }
-variable "image" { type = string }
-variable "identity" { type = string }
-variable "role" { type = string }
-variable "build_id" { type = string }
-variable "clock" { type = string }
-variable "endpoint" {
-  type    = string
-  default = ""
+terraform {
+  required_providers {
+    azapi = { source = "Azure/azapi" }
+  }
 }
+variable "parent" { type = string }
+variable "name" { type = string }
+variable "region" { type = string }
+variable "account" { type = string }
+variable "client" { type = string }
+variable "identity" { type = string }
+variable "revision" { type = string }
+variable "clock" { type = string }
 
-resource "google_cloud_run_v2_service" "app" {
-  name                 = "plinth-${var.role}"
-  location             = var.region
-  deletion_protection  = false
-  invoker_iam_disabled = var.role == "web"
-  template {
-    service_account                  = var.identity
-    timeout                          = "180s"
-    max_instance_request_concurrency = var.role == "web" ? 3 : 2
-    scaling {
-      min_instance_count = 0
-      max_instance_count = var.role == "web" ? 2 : 4
-    }
-    containers {
-      image = var.image
-      resources {
-        limits   = { cpu = "1", memory = "512Mi" }
-        cpu_idle = true
+resource "azapi_resource" "serverFarm" {
+  type      = "Microsoft.Web/serverfarms@2024-04-01"
+  parent_id = var.parent
+  location  = var.region
+  name      = var.name
+  body = {
+    kind       = "functionapp"
+    sku        = { tier = "FlexConsumption", name = "FC1" }
+    properties = { reserved = true, zoneRedundant = false }
+  }
+}
+locals {
+  settings = {
+    AzureWebJobsStorage__accountName = var.account
+    AzureWebJobsStorage__credential  = "managedidentity"
+    AzureWebJobsStorage__clientId    = var.client
+    PLINTH_CLIENT                    = var.client
+    PLINTH_ACCOUNT                   = var.account
+    PLINTH_CLOCK                     = var.clock
+    PLINTH_VERSION                   = var.revision
+    PYTHON_ENABLE_INIT_INDEXING      = "1"
+  }
+}
+resource "azapi_resource" "functionApps" {
+  type      = "Microsoft.Web/sites@2024-04-01"
+  parent_id = var.parent
+  name      = var.name
+  location  = var.region
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [var.identity]
+  }
+  body = {
+    kind = "functionapp,linux"
+    properties = {
+      serverFarmId = azapi_resource.serverFarm.id
+      httpsOnly    = true
+      functionAppConfig = {
+        deployment = {
+          storage = {
+            type  = "blobContainer"
+            value = "https://${var.account}.blob.core.windows.net/deploymentpackage"
+            authentication = {
+              type                           = "UserAssignedIdentity"
+              userAssignedIdentityResourceId = var.identity
+            }
+          }
+        }
+        scaleAndConcurrency = {
+          maximumInstanceCount = 40
+          instanceMemoryMB     = 512
+          triggers             = { http = { perInstanceConcurrency = 3 } }
+        }
+        runtime = { name = "python", version = "3.14" }
       }
-      dynamic "env" {
-        for_each = {
-          PLINTH_ROLE    = var.role
-          PLINTH_WORKER  = var.endpoint
-          PLINTH_VERSION = var.build_id
-          PLINTH_PROJECT = var.project
-          PLINTH_REGION  = var.region
-          PLINTH_CLOCK   = var.clock
-        }
-        content {
-          name  = env.key
-          value = env.value
-        }
+      siteConfig = {
+        ftpsState     = "Disabled"
+        minTlsVersion = "1.2"
+        appSettings   = [for k, v in local.settings : { name = k, value = v }]
       }
     }
   }
+  response_export_values = ["properties.defaultHostName"]
 }
-output "url" { value = google_cloud_run_v2_service.app.uri }
-output "name" { value = google_cloud_run_v2_service.app.name }
+output "id" { value = azapi_resource.functionApps.id }
+output "host" { value = azapi_resource.functionApps.output.properties.defaultHostName }

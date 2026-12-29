@@ -1,9 +1,8 @@
-"""One public Cloud Run service distributes distinct labels to a private service."""
+"""Azure Functions WSGI workbench and ephemeral local preview."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
-from pathlib import Path
 from threading import Lock
-from time import monotonic, time
+from time import monotonic
 import logging
 import os
 
@@ -12,41 +11,8 @@ from werkzeug.exceptions import HTTPException
 
 from catalog import analyse, transfer, validate, VIEWS, LIMIT, InUse
 
+from pathlib import Path
 HERE = Path(__file__).parent
-
-
-class Service:
-    """The URL comes from Terraform, never from an HTTP parameter."""
-    def __init__(self, url):
-        self.url = url
-        self.expiry = 0
-        self.lock = Lock()
-
-    def call(self, path, **kw):
-        import requests
-        from google.auth.transport.requests import Request
-        from google.oauth2.id_token import fetch_id_token
-
-        with self.lock:
-            if time() >= self.expiry:
-                self.token = fetch_id_token(Request(), self.url)
-                self.expiry = time()+2700
-            bearer = self.token
-        r = requests.post(self.url+path,headers={"Authorization":"Bearer "+bearer},
-                          timeout=(6,125), allow_redirects=False, **kw)
-        if r.status_code == 400:
-            raise ValueError(r.json()["error"])
-        if r.status_code in (409,429):
-            raise InUse("The private worker is busy. Please retry.")
-        r.raise_for_status()
-        return r.json()
-
-    def reading(self, name, data, views):
-        return self.call("/read",files={"file":(name,data,"text/plain")},
-                         data={"view":views})
-
-    def publish(self):
-        return self.call("/publish/manual")
 
 
 def site(role, store, worker=None):
@@ -79,19 +45,6 @@ def site(role, store, worker=None):
         return jsonify(role=role, version=os.getenv("PLINTH_VERSION","preview"),
                        schedule=os.getenv("PLINTH_CLOCK","local preview"))
 
-    if role == "worker":
-        @app.post("/read")
-        def read():
-            f = request.files["file"]
-            return jsonify(analyse(store, f.filename, f.read(), request.form.getlist("view")))
-
-        @app.post("/publish/<cause>")
-        def publish_now(cause):
-            if cause not in ("manual","scheduled"):
-                raise ValueError("Unknown publication type.")
-            return jsonify(transfer(store,cause))
-        return app
-
     @app.get("/")
     def home():
         return render_template("home.html", local=role=="preview")
@@ -120,7 +73,7 @@ def site(role, store, worker=None):
             if monotonic() < last[0]:
                 return jsonify(error="Please wait 30 seconds before publishing again."),429
             last[0] = monotonic()+30
-        return jsonify(worker.publish() if worker else transfer(store,"manual"))
+        return jsonify(transfer(store,"manual"))
 
     @app.post("/api/compare")
     def compare():
@@ -159,15 +112,3 @@ def site(role, store, worker=None):
             rows.append(row)
         return jsonify(labels=rows, distinct=len(table), mode=mode)
     return app
-
-
-def create_app():
-    role = os.getenv("PLINTH_ROLE","preview")
-    if role == "preview":
-        from local import Gallery
-        return site(role, Gallery())
-    if role not in ("web","worker"):
-        raise RuntimeError("Unexpected service role.")
-    from gcp import GoogleGallery
-    worker = Service(os.environ["PLINTH_WORKER"]) if role=="web" else None
-    return site(role, GoogleGallery(writer=role=="worker"),worker)

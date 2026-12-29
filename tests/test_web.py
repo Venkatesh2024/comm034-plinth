@@ -25,12 +25,6 @@ class RouteTests(TestCase):
     def test_separation(self):
         self.assertEqual(self.client.post("/publish/scheduled").status_code,404)
         self.assertEqual(self.client.post("/read").status_code,404)
-        private=site("worker",self.db).test_client()
-        self.assertEqual(private.get("/").status_code,404)
-        r=private.post("/read",data={"file":(BytesIO(b"Blue."),"map.txt"),"view":"terms"})
-        self.assertEqual(r.json["source"],"new")
-        self.assertEqual(private.post("/publish/scheduled").json["added"],1)
-
     def test_pool(self):
         gate=Barrier(3,timeout=3)
         db=self.db
