@@ -1,12 +1,48 @@
 # Plinth
 
-Plinth helps editors check the text that visitors read beside museum objects. A jar, a tidal map and a shell make up a fictional three-object exhibition. The map fits on a 32-word label but its first sentence contains 23 words. The jar is longer overall, yet none of its sentences exceeds eleven words. Try changing the word allowance and comparing both drafts.
+An editor has space for 32 words beside each object in a small tidal gallery. Which label needs work? The jar is two words over, but the map asks visitors to read a 23-word opening sentence. Plinth compares the drafts in one view.
 
-Use invented labels only. A shared deployment retains filenames, timestamps, fingerprints, vocabulary and statistics. The collection exposes aggregated vocabulary. Generative AI assisted design, implementation, testing and documentation.
+[Open the gallery](https://plinth-71a73a22e1.azurewebsites.net) · [Demonstration and captions](https://github.com/Venkatesh2024/comm034-plinth/releases/tag/v1.0)
+
+Choose **Load three samples** or add up to six files. Select any combination of the three readings. Move the allowance from 30 to 32, inspect the opening words and save the results. Repeat the batch to see the cache. Open **Collection** and choose **Publish pending labels** to update the gallery.
+
+Use fictional text only. The shared demonstration retains first filenames, timestamps, content fingerprints, rankings and statistics. Rankings can expose words from an upload. There is no separate user space. Anyone can request publication. The 30-second cooldown operates per process. Restrict access and add a retention policy and request limits before accepting real material.
+
+## How it works
+
+An anonymous HTTPS trigger passes requests to Flask through the Azure Functions WSGI adapter. The web handler groups byte-identical uploads before dispatching up to four distinct readings concurrently. Results follow input order. Each instance can handle several requests. The public handler has no scheduled publication route.
+
+| Request | Purpose |
+|---|---|
+| GET / and /examples | Workbench and three original examples |
+| POST /api/compare | Repeated label files, repeated view fields (terms, openings, lengths) and optional mode (parallel or serial) |
+| GET /collection and /api/collection | Query the latest SQLite edition in a private blob |
+| POST /api/publish | Request a manual edition with the X-Plinth header set to publish |
+| GET /health | Runtime role, revision and UTC schedule |
+
+Each file must contain UTF-8 text, at most 96 KiB. SHA-256 is computed before tokenisation. The first upload creates the full profile. A later request can change the selection without recomputing it. Renaming preserves the digest. Adding a space changes it. The scanner uses the stop words from Figure 1 of Andrew Crossan’s COMM034 Coursework 2026. It keeps common words in the opening list, breaks ties alphabetically and reports population standard deviation.
+
+## Data paths
+
+```mermaid
+graph LR
+  Editor -->|HTTPS| Http[Flask on Functions Flex]
+  Http -->|conditional claim and profile| Cache[(Azure Table Storage)]
+  Clock[UTC timer] --> Load[Publish edition]
+  Http -->|manual| Load
+  Cache -->|up to 30 pending| Load
+  Load -->|conditional upload| Snapshot[(SQLite in private Blob Storage)]
+  Load -->|acknowledge| Cache
+  Snapshot -->|read-only SQL| Http
+```
+
+The cache uses partition v1 and the digest as the row key. A 60-second lease limits duplicate work. A conditional write checks the previous entity version. A separate 420-second publication lease serialises normal runs. Only new digests enter the warehouse. The label inserts and edition record share a transaction. If another publisher changes the blob, the upload fails without clearing the pending flags. A retry handles an interrupted acknowledgement without adding the same fact twice. Both triggers use this path. The normal schedule runs at 00:00, 08:00 and 16:00 UTC.
+
+SQLite downloads one small snapshot per report and rewrites it per edition. This suits the classroom workload. Full snapshot transfer, one partition, bounded batches, absence of long-term history controls and the shared manual button limit scale. A busy exhibition would need immutable partitions and authenticated editorial controls.
 
 ## Run locally
 
-Use a clean Python 3.12 environment at the repository root. The preview is self-contained. It does not access any Google Cloud profile.
+In a clean Python environment with SQLite 3.38 or later at the repository root run
 
 ```sh
 python -m pip install -r requirements-local.txt
@@ -14,87 +50,41 @@ python -m unittest discover -s tests -v
 python preview.py --interval 25
 ```
 
-Open http://127.0.0.1:5734. Load the examples, select the three readings and compare. Drag the allowance from 30 to 32. Save the comparison, return to the editor and run it again. Two identical copies in a single request share the first result. The gallery only updates after publication. To finish a manual exercise without waiting for the short clock, start the preview without an interval and choose **Publish pending labels** in Collection. All preview data disappears on exit.
-
-| Route | Input or result |
-|---|---|
-| GET / | Label workbench |
-| GET /examples | Three UTF-8 fixtures |
-| POST /api/compare | 1–6 label uploads, repeated view values of terms, openings or lengths, optional mode of serial or parallel |
-| GET /collection and /api/collection | Gallery statistics and the eight most recent publications |
-| POST /api/publish | The web client sends X-Plinth with value publish. A per-process cooldown limits accidental repeats |
-| GET /health | Runtime role, build and configured schedule |
-
-Each file is limited to 96 KiB. On the first request, all readings are calculated once. Only the chosen fields appear in the response. SHA-256 uses the raw bytes. A renamed label can match its original, but even whitespace changes are significant. The stop list comes from Figure 1 in Andrew Crossan's COMM034 Coursework 2026. The distribution uses population standard deviation. Rankings break ties alphabetically.
-
-## Test with controlled inputs
-
-Use a disposable empty instance. The test writes synthetic files and is unsuitable for a shared gallery.
+Open http://127.0.0.1:5734. The local preview uses in-memory storage and discards it on exit. The adapter tests also execute both real SQLite scripts using a simulated blob. For reproducible browser and timing checks use a fresh process per test.
 
 ```sh
 npm install --no-save --package-lock=false playwright
 npx playwright install chromium
 node tests/browser.cjs http://127.0.0.1:5734 artifacts/browser publish
+python tests/trial.py http://127.0.0.1:5734 artifacts/trial
 ```
 
-Restart the preview with a 25-second clock before running the next test. The scenario publishes four unique profiles and waits for a fifth. The benchmark adds 64 new labels, alternates serial and parallel requests and checks renamed results for equality. A trial includes HTTP transfer time. A local simulation cannot predict deployed throughput.
+The trial changes the collection. Use only a disposable deployment with an empty collection for the scenario. The optional third argument, scenario or benchmark, selects one stage. The benchmark creates 64 new profiles. It alternates serial and parallel order, checks seven renamed hits and measures end-to-end client latency.
+
+For the separate Azure gallery experiment, start with the three sample readings and the ink example already cached by the scenario. Run `python tests/gallery_trials.py https://YOUR-OWN-APP.azurewebsites.net artifacts/gallery` once on an authorised test deployment. This adds seven short labels to the cache. It checks each renamed copy, then compares four known hits in serial and parallel order. The measurements include the client network connection. Repeating this on a populated gallery cannot measure first insertions.
+
+[Resource relationships and data paths](docs/rg-plinth-study-architecture.md)
+
+## Deploy to an authorised Azure subscription
+
+Use an isolated CLI profile and a private Terraform state directory. Install Azure CLI, Terraform 1.7+ and Python with pip. Register Microsoft.Web, Microsoft.Storage and Microsoft.ManagedIdentity. Check UK South or set another permitted Flex region. The operator needs permission to assign roles at the new storage account. Deployment can consume credit.
 
 ```sh
-python tests/trial.py http://127.0.0.1:5734 artifacts/rehearsal
-```
-
-## Google Cloud design
-
-```mermaid
-flowchart LR
-  U[Editor] -->|HTTPS| W[Public Cloud Run Flask web]
-  W -->|One ID-token request per distinct file| P[Private Cloud Run worker]
-  W -->|Manual publish| P
-  S[Cloud Scheduler] -->|OIDC every eight hours| P
-  P <-->|Lease and pending profiles| F[Firestore Native]
-  P -->|Transactional MERGE| B[BigQuery labels and editions]
-  B -->|Aggregate query| W
-  C[Cloud Build] --> R[Artifact Registry]
-  R --> W
-  R --> P
-```
-
-The diagram describes the configuration. Confirm the actual service inventory and IAM bindings after deployment. Web, worker, builder and scheduler have distinct service accounts. The worker has the Firestore user role. Both runtime accounts may start query jobs, but only the worker has dataset write access. The browser never receives a service token. The web service and scheduler may invoke the private service. Both publication paths use the same lease.
-
-One Firestore document per SHA-256 digest contains the first filename, creation time and compressed profile. A transaction acquires a short lease. Computation takes place outside the transaction because Firestore can retry a transaction body. A conditional completion refuses a superseded owner. Every successful new profile is pending. The publisher locks a separate document and passes at most 30 pending records as a bound parameter to BigQuery. It commits insertions and a publication record in one transaction before marking the documents transferred. A failed acknowledgement can cause a replay. MERGE matches existing digests, so the repeated facts are skipped. A crash can leave a lease until expiry. An expired lease allows repeated computation. The report queries BigQuery live on each request.
-
-## Provision in a new project
-
-The infrastructure is intended for one **dedicated empty** Google Cloud project with the correct billing account linked. It creates a default Firestore database. Do not run it against an existing database, employer account, unrelated project or an account without authorisation. Ensure the Service Usage API can be used and the deploying identity has the necessary resource and service-account permissions. Use an organisation that allows a public web endpoint. London is the default region. Check the project’s location rules before the first apply. Services can consume credits or generate charges.
-
-Keep this checkout and all credentials, plans and state private. Use Terraform 1.7 or later, Python, Google Cloud CLI and a fresh CLI configuration. Example shell commands for an authorised operator follow. Do not share login codes or grant a role to another user.
-
-```sh
-export CLOUDSDK_CONFIG="$HOME/.config/plinth-course"
-export TF_VAR_project_id="replace-with-dedicated-project-id"
-gcloud auth login
-gcloud config set project "$TF_VAR_project_id"
-gcloud billing projects describe "$TF_VAR_project_id"
-export GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
+az login
+az account set --subscription <your-student-subscription-id>
+export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
 terraform -chdir=infra init
-terraform -chdir=infra fmt -recursive -check
+terraform -chdir=infra fmt -check -recursive
 terraform -chdir=infra validate
-terraform -chdir=infra test
-terraform -chdir=infra plan -out=deployment.tfplan
-terraform -chdir=infra apply deployment.tfplan
+terraform -chdir=infra plan -out=gallery.tfplan
+terraform -chdir=infra apply gallery.tfplan
 terraform -chdir=infra output -raw site
 ```
 
-Use the temporary access token only in the deployment process. Refresh on expiry. The Terraform tests use a mocked Google provider. They are not evidence of a live plan. The build helper uploads only an allow-list of runtime files under a versioned image tag. Cloud Build uses its own service identity. New permissions can take time to propagate. Investigate any build failure before retrying.
+Terraform creates the group, storage, containers, table, user-assigned identity, storage roles, FC1 plan and app. The release helper builds a Linux Python 3.14 package from an explicit list and deploys through the Azure CLI. Host storage uses the identity. No access key is shipped. The local profile and Terraform state must stay out of Git. For a controlled scheduled test, plan with -var=test_clock=true and apply the plan. Return to the default with another plan and apply, then verify /health. A normal update includes changed runtime inputs via their content hash.
 
-For an empty test deployment, set the Terraform variable test_clock to true only during a short scheduled demonstration. Run tests/trial.py with the site URL, an output directory and the additional argument scenario. Restore the default false promptly by planning and applying again. Confirm 0 */8 * * * in UTC both in Cloud Scheduler and at /health. Run the benchmark separately by replacing scenario with benchmark. The public site is for a short classroom demonstration. It lacks independent user isolation, full rate limiting and a retention policy for summaries. Monitor costs and restrict access before wider use.
+Review terraform -chdir=infra plan -destroy in the same private workspace. Only an authorised owner should run terraform -chdir=infra destroy because this removes the collection and its cache.
 
-Inspect a teardown preview using terraform -chdir=infra plan -destroy. Actual destruction removes data, including build objects and the database. Only the owner should approve that operation. Terraform leaves project-level APIs enabled. No cloud state, credentials or billing records belong in this repository.
+## Sources and assistance
 
-## Reference material
-
-- [Cloud Run authenticated service calls](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)
-- [Cloud Scheduler HTTP target authentication](https://docs.cloud.google.com/scheduler/docs/http-target-auth)
-- [Firestore transactions](https://docs.cloud.google.com/firestore/native/docs/manage-data/transactions)
-- [BigQuery DML syntax](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/dml-syntax)
-- [Cloud Billing reports](https://docs.cloud.google.com/billing/docs/how-to/reports)
+The Terraform reference is credited in NOTICE.md. [Functions Flex](https://learn.microsoft.com/azure/azure-functions/flex-consumption-plan), [timer triggers](https://learn.microsoft.com/azure/azure-functions/functions-bindings-timer), [Blob concurrency](https://learn.microsoft.com/azure/storage/blobs/concurrency-manage) and [Azure Tables](https://learn.microsoft.com/azure/storage/tables/table-storage-overview) document the service choices. Generative AI assisted with design, implementation, tests and documentation.
