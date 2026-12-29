@@ -30,9 +30,8 @@ def empty_report():
 
 
 def warehouse(blob, facts=None, run=None):
-    import duckdb
     with TemporaryDirectory() as tmp:
-        file = Path(tmp) / "collection.duckdb"
+        file = Path(tmp) / "collection.sqlite3"
         try:
             stream = blob.download_blob()
             tag = stream.properties.etag
@@ -41,11 +40,16 @@ def warehouse(blob, facts=None, run=None):
             if facts is None:
                 return empty_report()
             tag = None
-        with duckdb.connect(str(file), read_only=facts is None,
-                            config={"threads": 1, "memory_limit": "96MB"}) as db:
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(file)) as db:
             if facts is None:
-                db.execute((SQL / "report.sql").read_text("utf8"))
-                return dict(zip([c[0] for c in db.description], db.fetchone()))
+                db.execute("PRAGMA query_only = ON")
+                cursor = db.execute((SQL / "report.sql").read_text("utf8"))
+                report = dict(zip([c[0] for c in cursor.description], cursor.fetchone()))
+                for column in ("terms", "openings", "runs"):
+                    report[column] = json.loads(report[column])
+                return report
             statements = (SQL / "publish.sql").read_text("utf8").split(";")
             values = dict(items=json.dumps(facts),run=run["run_id"],
                           stamp=run["published"],cause=run["trigger"])
@@ -74,7 +78,8 @@ class AzureGallery:
         self.table = TableClient(f"https://{account}.table.core.windows.net",
                                  "Readings", credential=cred)
         self.blob = BlobClient(f"https://{account}.blob.core.windows.net",
-                               "editions", "collection.duckdb", credential=cred)
+                               "editions", "collection.sqlite3", credential=cred,
+                               api_version="2023-11-03")
 
     def row(self, key):
         try:
@@ -139,7 +144,29 @@ class AzureGallery:
         ])
 
     def write(self, facts, run):
-        return warehouse(self.blob, facts, run)
+        try:
+            return warehouse(self.blob, facts, run)
+        except InUse:
+            raise
+        except Exception as exc:
+            import sqlite3
+            from azure.core.exceptions import HttpResponseError
+            reason = ("warehouse SQL" if isinstance(exc, sqlite3.Error)
+                      else "snapshot access" if isinstance(exc, HttpResponseError)
+                      else "snapshot creation")
+            raise InUse("Unable to complete " + reason + ".") from exc
 
     def report(self):
-        return warehouse(self.blob)
+        try:
+            return warehouse(self.blob)
+        except Exception as exc:
+            from azure.core.exceptions import HttpResponseError
+            if isinstance(exc, HttpResponseError):
+                reason = "storage status " + str(exc.status_code)
+            elif isinstance(exc, ImportError):
+                reason = "database library unavailable"
+            elif isinstance(exc, OSError):
+                reason = "temporary storage unavailable"
+            else:
+                reason = "database query failed"
+            raise InUse("Edition unavailable, " + reason + ".") from exc

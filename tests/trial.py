@@ -40,7 +40,7 @@ def check():
     if before["labels"]:
         raise RuntimeError("Use a new empty demonstration gallery")
     cases=[(x["name"],x["text"].encode()) for x in snapshot("/examples")]
-    if site.startswith("https") and time()%120>79:
+    if site.startswith("https") and time()%120>64:
         sleep(122-time()%120)
     initial=record("samples",batch(cases)[1])
     assert [r["words"] for r in initial]==[34,32,31]

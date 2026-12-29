@@ -1,19 +1,15 @@
 CREATE TABLE IF NOT EXISTS labels (
-    digest VARCHAR PRIMARY KEY, original_name VARCHAR, received TIMESTAMPTZ,
-    words INTEGER, sentences INTEGER, mean_words DOUBLE, median_words DOUBLE,
-    sd DOUBLE, peak INTEGER, terms JSON, openings JSON, run_id VARCHAR
+  digest TEXT PRIMARY KEY, original_name TEXT, received TEXT,
+  words INTEGER, sentences INTEGER, mean_words REAL, median_words REAL,
+  sd REAL, peak INTEGER, terms TEXT, openings TEXT, run_id TEXT
 );
 CREATE TABLE IF NOT EXISTS editions (
-    run_id VARCHAR PRIMARY KEY, published TIMESTAMPTZ,
-    cause VARCHAR, added INTEGER
+  run_id TEXT PRIMARY KEY, published TEXT, cause TEXT, added INTEGER
 );
-INSERT INTO labels
-SELECT f.*, $run FROM unnest(from_json($items::JSON, '[
-  {"digest":"VARCHAR","original_name":"VARCHAR","received":"TIMESTAMPTZ",
-   "words":"INTEGER","sentences":"INTEGER","mean_words":"DOUBLE",
-   "median_words":"DOUBLE","sd":"DOUBLE","peak":"INTEGER",
-   "terms":"JSON","openings":"JSON"}]')) AS source(f)
-ON CONFLICT DO NOTHING;
-INSERT INTO editions
-SELECT $run, $stamp::TIMESTAMPTZ, $cause, count(*)
-FROM labels WHERE run_id = $run;
+INSERT OR IGNORE INTO labels
+SELECT value->>'digest',value->>'original_name',value->>'received',
+       value->>'words',value->>'sentences',value->>'mean_words',
+       value->>'median_words',value->>'sd',value->>'peak',
+       value->'terms',value->'openings',$run
+FROM json_each($items);
+INSERT INTO editions VALUES ($run,$stamp,$cause,changes());
