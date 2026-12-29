@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% block main %}
+<section id="editor" class="desk">
+ <figure class="cover">
+  <img src="/static/objects.svg" alt="A cracked jar with gold seams, a tide chart and a spiral shell on museum plinths">
+  <figcaption><span>The tidal gallery</span><button type="button" id="examples">Load three samples</button></figcaption>
+ </figure>
+ <section class="form">
+  <h1>Compare exhibit labels</h1>
+  <p>A short label can still have a long sentence. See how your drafts read together before they go on the wall.</p>
+  <label id="drop" for="files"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 14v6h18v-6M7 9l5-5 5 5m-5-5v12"/></svg>
+   <span><strong>Choose files</strong> or drop them here<small>Up to six UTF-8 .txt files, 96 KiB each</small></span>
+   <input id="files" type="file" multiple accept=".txt,text/plain">
+  </label>
+  <ul id="queue" aria-label="Selected files"></ul>
+  <fieldset><legend>Include in the comparison</legend>
+    <label><input type="checkbox" name="view" value="lengths" checked> Sentence lengths</label>
+    <label><input type="checkbox" name="view" value="terms" checked> Frequent words</label>
+    <label><input type="checkbox" name="view" value="openings" checked> Sentence openings</label>
+  </fieldset>
+  <button type="button" class="primary" id="read">Compare labels</button>
+  <p class="message" role="status" id="notice"></p>
+ </section>
+</section>
+<section id="result" hidden>
+ <div class="actions"><button id="back">Edit selection</button><button id="export">Save results as JSON</button></div>
+ <div class="heading"><h1 tabindex="-1" id="headline">Label comparison</h1>
+ <label class="budget">Wall allowance <strong id="limit">30</strong> words<input aria-label="Wall allowance" type="range" min="15" max="120" value="30" id="slider"></label></div>
+ <p id="summary"></p><div id="overview"></div>
+ <div class="controls" role="group" aria-label="Reading"></div>
+ <div id="detail"></div>
+</section>
+{% endblock %}

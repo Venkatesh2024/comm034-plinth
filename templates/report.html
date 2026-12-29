@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}Collection report{% endblock %}
+{% block main %}
+<div class="heading"><h1>Collection report</h1><button class="primary" id="sync">Publish pending labels</button></div>
+<p>Each distinct draft counts once. The normal schedule runs every eight hours. {% if local %}This preview uses local data.{% else %}The figures come from BigQuery.{% endif %}</p>
+<p id="notice" class="message" role="status"></p>
+<section class="totals">
+{% for name,k in [('Labels','labels'),('Words','words'),('Sentences','sentences'),('Words per sentence','mean'),('Labels with a 20+ word sentence','lengthy')] %}
+ <div><span>{{ name }}</span><strong>{{data[k] if data[k] is not none else '–'}}</strong></div>
+{% endfor %}
+</section>
+{% if data.labels %}
+<section class="rankings">
+{% for name,k in [('Shared vocabulary','terms'),('Opening words','openings')] %}
+<div><h2>{{name}}</h2>
+{% for row in data[k] %}<div class="stat"><b>{{row.term}}</b><meter min="0" max="{{data.labels}}" value="{{row.labels}}" aria-label="Number of labels"></meter><span>{{row.labels}} label{{'s' if row.labels!=1}} · {{row.hits}} use{{'s' if row.hits!=1}}</span></div>
+{% else %}<p>No ranked words.</p>{% endfor %}</div>
+{% endfor %}</section>
+<p class="hint">Each label contributes up to 50 frequent words and 30 opening words. The bars show how many distinct labels contain a ranked word.</p>
+{% else %}<p><a href="/">Compare a set of labels</a>, then publish them here to see patterns across the collection.</p>{% endif %}
+<h2>Publication history</h2>
+<div class="scroll"><table><thead><tr><th>Published in UTC</th><th>Trigger</th><th>New labels</th></tr></thead><tbody>
+{% for r in data.runs %}<tr><td>{{r.published[:19]|replace("T"," ")}}</td><td>{{r.trigger}}</td><td>{{r.added}}</td></tr>
+{% else %}<tr><td colspan="3">No publications yet.</td></tr>{% endfor %}</tbody></table></div>
+<p class="hint"><a href="/api/collection">Open collection data</a></p>{% endblock %}

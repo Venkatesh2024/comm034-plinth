@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plinth | {% block title %}Label workbench{% endblock %}</title>
+<link rel="stylesheet" href="/static/museum.css"><script defer src="/static/work.js"></script></head>
+<body><header><div class="wrap bar">
+<a class="brand" href="/"><svg width="32" height="34" viewBox="0 0 32 34" aria-hidden="true"><path fill="#263bb3" d="M1 5 19 0 31 5 13 11Z M1 8 12 14V34L1 27Z M14 14 31 8V20L14 25Z"/></svg>Plinth</a>
+<nav><a href="/" {% if request.path=='/' %}aria-current="page"{% endif %}>Workbench</a>
+<a href="/collection" {% if request.path=='/collection' %}aria-current="page"{% endif %}>Collection</a></nav>
+</div></header>
+<main class="wrap">{% block main %}{% endblock %}</main>
+<footer class="wrap"><span>{% if local %}Local preview{% else %}Shared gallery{% endif %} &nbsp; / &nbsp; Use fictional labels only. Filenames and vocabulary can be retained.</span><a href="/health">Service status</a></footer>
+</body></html>
