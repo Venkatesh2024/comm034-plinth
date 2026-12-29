@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.sqlite*
+.terraform/
+*.tfstate*
+*.tfvars*
+*.tfplan
+*.zip
+node_modules/
+.env*
+artifacts/
+*.pem
+*.key
+credentials*.json
